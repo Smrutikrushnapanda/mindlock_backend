@@ -34,5 +34,5 @@ export default new DataSource({
     BlockedDomain,
   ],
   migrations: [__dirname + '/migrations/*{.ts,.js}'],
-  synchronize: false,
+  synchronize: process.env.DB_SYNCHRONIZATION === 'true',
 });
