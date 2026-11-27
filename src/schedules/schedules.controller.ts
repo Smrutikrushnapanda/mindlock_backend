@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AuthUser, CurrentUser } from '../auth/current-user.decorator';
 import { CreateScheduleDto, UpdateScheduleDto } from './dto';
@@ -15,22 +15,42 @@ export class SchedulesController {
   }
 
   @Post()
-  create(@CurrentUser() user: AuthUser, @Body() dto: CreateScheduleDto) {
-    return this.schedules.create(user.id, dto);
+  create(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateScheduleDto,
+    @Headers('x-device-id') deviceId?: string,
+  ) {
+    return this.schedules.create(user.id, dto, deviceId);
   }
 
   @Patch(':id')
-  update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateScheduleDto) {
-    return this.schedules.update(user.id, id, dto);
+  update(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateScheduleDto,
+    @Headers('x-device-id') deviceId?: string,
+  ) {
+    return this.schedules.update(user.id, id, dto, deviceId);
   }
 
   @Patch(':id/toggle')
-  toggle(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.schedules.toggle(user.id, id);
+  toggle(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() body?: { grantId?: string },
+    @Query('grantId') queryGrantId?: string,
+    @Headers('x-device-id') deviceId?: string,
+  ) {
+    return this.schedules.toggle(user.id, id, body?.grantId ?? queryGrantId, deviceId);
   }
 
   @Delete(':id')
-  remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.schedules.remove(user.id, id);
+  remove(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Query('grantId') grantId?: string,
+    @Headers('x-device-id') deviceId?: string,
+  ) {
+    return this.schedules.remove(user.id, id, grantId, deviceId);
   }
 }

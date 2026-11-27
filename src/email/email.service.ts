@@ -1,6 +1,7 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Resend } from 'resend';
+import * as nodemailer from 'nodemailer';
+import type { Transporter } from 'nodemailer';
 
 export interface EmailMessage {
   to: string;
@@ -15,89 +16,207 @@ export interface EmailResult {
   error?: string;
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function normalizeSmtpPass(host: string, rawPass: string): string {
+  const trimmed = rawPass.trim();
+  // Google displays 16-char App Passwords in four space-separated groups; Gmail expects them without spaces.
+  if (host.toLowerCase().includes('gmail')) {
+    return trimmed.replace(/\s+/g, '');
+  }
+  return trimmed;
+}
+
 @Injectable()
-export class EmailService implements OnModuleInit {
+export class EmailService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(EmailService.name);
-  private resend: Resend;
-  private fromEmail: string;
+  private transporter: Transporter | null = null;
+  private fromAddress = 'MindLock <noreply@mindlock.local>';
+  private smtpUser = '';
+  private smtpPass = '';
 
   constructor(private readonly config: ConfigService) {}
 
   onModuleInit() {
-    const apiKey = this.config.get<string>('RESEND_API_KEY');
-    const from = this.config.get<string>('RESEND_FROM_EMAIL');
+    const host = (this.config.get<string>('SMTP_HOST') ?? 'smtp.gmail.com').trim() || 'smtp.gmail.com';
+    const rawPort = Number(this.config.get<string>('SMTP_PORT') ?? 587);
+    const port = Number.isFinite(rawPort) && rawPort > 0 ? rawPort : 587;
+    const rawSecure = this.config.get<string>('SMTP_SECURE')?.trim().toLowerCase();
+    const secure =
+      rawSecure !== undefined && rawSecure !== '' ? rawSecure === 'true' : port === 465;
 
-    if (!apiKey) {
-      this.logger.error('[Email] RESEND_API_KEY is not set — emails will fail');
+    const user = (
+      this.config.get<string>('SMTP_USER') ??
+      this.config.get<string>('GMAIL_USER') ??
+      this.config.get<string>('Email') ??
+      ''
+    ).trim();
+    const rawPass =
+      this.config.get<string>('SMTP_PASS') ??
+      this.config.get<string>('GMAIL_APP_PASSWORD') ??
+      this.config.get<string>('password') ??
+      '';
+    const pass = normalizeSmtpPass(host, rawPass);
+
+    const fromName = (this.config.get<string>('SMTP_FROM_NAME') ?? 'MindLock').trim() || 'MindLock';
+    const rawFrom = (this.config.get<string>('SMTP_FROM') ?? '').trim();
+
+    this.smtpUser = user;
+    this.smtpPass = pass;
+
+    if (rawFrom) {
+      this.fromAddress = rawFrom.includes('<') && rawFrom.includes('>')
+        ? rawFrom
+        : `${fromName} <${rawFrom}>`;
+    } else if (user) {
+      this.fromAddress = `${fromName} <${user}>`;
     }
-    if (!from) {
-      this.logger.error('[Email] RESEND_FROM_EMAIL is not set — emails will fail');
+
+    if (!user || !pass) {
+      this.transporter = null;
+      this.logger.error('[Email] SMTP credentials are not configured — emails will fail');
+      return;
     }
 
-    this.resend = new Resend(apiKey);
-    this.fromEmail = from ?? 'noreply@resend.dev';
+    this.transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure,
+      requireTLS: !secure && port === 587,
+      auth: { user, pass },
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
+    });
 
-    if (apiKey && from) {
-      this.logger.log('[Email] Resend configuration loaded');
+    this.logger.log(`[Email] SMTP transporter ready (${host}:${port}, secure=${secure})`);
+  }
+
+  onModuleDestroy() {
+    this.transporter?.close();
+    this.transporter = null;
+  }
+
+  async verifyConnection(): Promise<{ ok: boolean; error?: string }> {
+    if (!this.transporter) {
+      return { ok: false, error: 'SMTP is not configured' };
+    }
+    try {
+      await this.transporter.verify();
+      return { ok: true };
+    } catch (err) {
+      const error = this.sanitizeError(err);
+      this.logger.error(`[Email] SMTP verification failed: ${error}`);
+      return { ok: false, error };
     }
   }
 
   async send(message: EmailMessage): Promise<EmailResult> {
+    if (!this.transporter) {
+      this.logger.error('[Email] Cannot send email — SMTP transporter is not configured');
+      return { delivered: false, error: 'Email service is not configured' };
+    }
+
+    const to = message.to?.trim();
+    if (!to) {
+      return { delivered: false, error: 'Recipient email address is required' };
+    }
+
     try {
-      this.logger.log(`[Email] Sending email to ${message.to}`);
-      const { data, error } = await this.resend.emails.send({
-        from: this.fromEmail,
-        to: [message.to],
+      this.logger.log(`[Email] Sending email (${message.subject})`);
+      const info = await this.transporter.sendMail({
+        from: this.fromAddress,
+        to,
         subject: message.subject,
         html: message.html,
         text: message.text,
       });
 
-      if (error) {
-        const errorMsg = error.message ?? String(error);
-        this.logger.error(`[Email] Resend email failed to ${message.to}: ${errorMsg}`);
-        return { delivered: false, error: errorMsg };
-      }
-
-      this.logger.log(`[Email] Resend accepted email (id: ${data?.id})`);
-      return { delivered: true, messageId: data?.id };
+      this.logger.log(`[Email] SMTP accepted email (id: ${info.messageId ?? 'unknown'})`);
+      return { delivered: true, messageId: info.messageId };
     } catch (err) {
-      const error = err instanceof Error ? err.message : String(err);
-      this.logger.error(`[Email] Email delivery failed to ${message.to}: ${error}`);
+      const error = this.sanitizeError(err);
+      this.logger.error(`[Email] SMTP delivery failed: ${error}`);
       return { delivered: false, error };
     }
+  }
+
+  private sanitizeError(err: unknown): string {
+    let msg = err instanceof Error ? err.message : String(err);
+    if (this.smtpPass) {
+      msg = msg.split(this.smtpPass).join('[REDACTED]');
+    }
+    if (this.smtpUser) {
+      msg = msg.split(this.smtpUser).join('[SMTP_USER]');
+    }
+    return msg;
   }
 
   async sendOtpEmail(input: {
     to: string;
     code: string;
     trustedPersonName: string;
+    requesterName?: string;
     purpose?: string;
+    actionSummary?: string;
+    reason?: string;
+    durationMin?: number;
+    ttlMinutes?: number;
+    isNomination?: boolean;
   }): Promise<EmailResult> {
     const {
       to,
       code,
       trustedPersonName,
-      purpose = 'temporary unlock from MindLock protection',
+      requesterName = 'A MindLock user',
+      purpose = 'approve a change in MindLock',
+      actionSummary,
+      reason,
+      durationMin,
+      ttlMinutes = 5,
+      isNomination = false,
     } = input;
 
-    this.logger.log(`[Email] Sending Trusted Person OTP to ${to}`);
+    const intro = isNomination
+      ? `${requesterName} nominated you as their Trusted Person in MindLock to approve changes to their protection settings.`
+      : `${requesterName} is requesting your approval in MindLock (${purpose}).`;
+
+    const detailLines: string[] = [];
+    if (actionSummary) detailLines.push(`Requested action: ${actionSummary}`);
+    if (reason) detailLines.push(`Reason: ${reason}`);
+    if (durationMin) detailLines.push(`Duration: ${durationMin} minutes`);
+    detailLines.push(`Expires in: ${ttlMinutes} minutes`);
+
+    const detailsHtml = detailLines
+      .map(
+        (line) =>
+          `<li style="font-size:14px;color:#374151;margin:0 0 6px;">${escapeHtml(line)}</li>`,
+      )
+      .join('');
 
     return this.send({
       to,
-      subject: 'MindLock — Trusted Person Verification',
+      subject: isNomination
+        ? 'MindLock — Trusted Person Nomination'
+        : 'MindLock — Approval Verification Code',
       text: [
         `Hi ${trustedPersonName},`,
         '',
-        `You have been invited to be a trusted person in MindLock.`,
-        `Someone is requesting ${purpose}.`,
+        intro,
+        '',
+        ...detailLines,
         '',
         `Your verification code is: ${code}`,
         '',
-        'Share this code with the requester only if you approve.',
-        'The code expires in 10 minutes.',
-        '',
-        'If you did not expect this email, you can safely ignore it.',
+        'Share this code with the requester ONLY if you voluntarily consent and agree to this request.',
+        'If you do not recognize or approve this request, do not share the code and you can safely ignore this email.',
       ].join('\n'),
       html: `
 <!DOCTYPE html>
@@ -108,17 +227,92 @@ export class EmailService implements OnModuleInit {
     <div style="text-align:center;margin-bottom:24px;">
       <h1 style="font-size:20px;color:#1a1a1a;margin:0;">MindLock</h1>
     </div>
-    <p style="font-size:15px;color:#374151;margin:0 0 16px;">Hi ${trustedPersonName},</p>
-    <p style="font-size:15px;color:#374151;margin:0 0 16px;">You have been invited to be a <strong>trusted person</strong> in MindLock.</p>
-    <p style="font-size:15px;color:#374151;margin:0 0 24px;">Someone is requesting <strong>${purpose}</strong>.</p>
+    <p style="font-size:15px;color:#374151;margin:0 0 16px;">Hi ${escapeHtml(trustedPersonName)},</p>
+    <p style="font-size:15px;color:#374151;margin:0 0 16px;">${escapeHtml(intro)}</p>
+    <ul style="padding-left:18px;margin:0 0 20px;">${detailsHtml}</ul>
     <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:20px;text-align:center;margin:0 0 24px;">
       <p style="font-size:13px;color:#6b7280;margin:0 0 8px;text-transform:uppercase;letter-spacing:1px;">Your verification code</p>
-      <p style="font-size:32px;font-weight:bold;color:#1a1a1a;letter-spacing:6px;margin:0;">${code}</p>
+      <p style="font-size:32px;font-weight:bold;color:#1a1a1a;letter-spacing:6px;margin:0;">${escapeHtml(code)}</p>
     </div>
-    <p style="font-size:14px;color:#6b7280;margin:0 0 8px;">This code expires in <strong>10 minutes</strong>.</p>
-    <p style="font-size:14px;color:#6b7280;margin:0 0 24px;">Share this code with the requester only if you approve.</p>
+    <p style="font-size:14px;color:#6b7280;margin:0 0 12px;">Share this code with the requester <strong>only if you voluntarily consent</strong> and agree to this request.</p>
     <hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0;">
-    <p style="font-size:12px;color:#9ca3af;margin:0;">If you did not expect this email, you can safely ignore it.</p>
+    <p style="font-size:12px;color:#9ca3af;margin:0;">If you did not expect this email or do not approve, do not share the code and safely ignore this message.</p>
+  </div>
+</body>
+</html>`.trim(),
+    });
+  }
+
+  async sendDegradedAlertEmail(input: {
+    to: string;
+    trustedPersonName: string;
+    requesterName: string;
+    reasons: string[];
+  }): Promise<EmailResult> {
+    const safeReasons = input.reasons
+      .map((r) => r.replace(/[^a-z0-9_ -]/gi, ''))
+      .filter(Boolean)
+      .slice(0, 6);
+    const summary = safeReasons.length
+      ? safeReasons.join(', ')
+      : 'missing permission or stopped service';
+
+    return this.send({
+      to: input.to,
+      subject: 'MindLock — Protection Health Alert',
+      text: [
+        `Hi ${input.trustedPersonName},`,
+        '',
+        `${input.requesterName} enabled optional protection-health notifications for you in MindLock.`,
+        `MindLock on their device is currently in a DEGRADED state (${summary}).`,
+        '',
+        'This alert contains service status only — no browsing history, URLs, messages, or app content are shared.',
+      ].join('\n'),
+      html: `
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body style="margin:0;padding:0;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <div style="max-width:480px;margin:40px auto;background:#fff;border-radius:12px;padding:32px;box-shadow:0 1px 3px rgba(0,0,0,0.1);">
+    <h1 style="font-size:20px;color:#1a1a1a;margin:0 0 16px;">MindLock Protection Alert</h1>
+    <p style="font-size:15px;color:#374151;margin:0 0 12px;">Hi ${escapeHtml(input.trustedPersonName)},</p>
+    <p style="font-size:15px;color:#374151;margin:0 0 12px;">${escapeHtml(input.requesterName)} opted in to protection-health notifications. MindLock on their device reported a <strong>degraded</strong> state:</p>
+    <p style="font-size:14px;color:#991b1b;background:#fef2f2;padding:12px;border-radius:8px;margin:0 0 16px;">${escapeHtml(summary)}</p>
+    <p style="font-size:13px;color:#6b7280;margin:0;">This notice includes permission/service status only. No browsing history, URLs, or personal activity are shared.</p>
+  </div>
+</body>
+</html>`.trim(),
+    });
+  }
+
+  async sendRecoveryInitiatedEmail(input: {
+    to: string;
+    trustedPersonName: string;
+    requesterName: string;
+    availableAtIso: string;
+  }): Promise<EmailResult> {
+    return this.send({
+      to: input.to,
+      subject: 'MindLock — Emergency Owner Recovery Initiated',
+      text: [
+        `Hi ${input.trustedPersonName},`,
+        '',
+        `${input.requesterName} started time-delayed owner emergency recovery in MindLock.`,
+        `If not cancelled, protection removal will become available after ${input.availableAtIso}.`,
+        '',
+        'This notice is for accountability transparency only. No OTP code is included.',
+      ].join('\n'),
+      html: `
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body style="margin:0;padding:0;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <div style="max-width:480px;margin:40px auto;background:#fff;border-radius:12px;padding:32px;box-shadow:0 1px 3px rgba(0,0,0,0.1);">
+    <h1 style="font-size:20px;color:#1a1a1a;margin:0 0 16px;">Emergency Recovery Initiated</h1>
+    <p style="font-size:15px;color:#374151;margin:0 0 12px;">Hi ${escapeHtml(input.trustedPersonName)},</p>
+    <p style="font-size:15px;color:#374151;margin:0 0 12px;">${escapeHtml(input.requesterName)} initiated MindLock owner emergency recovery (separate from trusted-person OTP approvals).</p>
+    <p style="font-size:14px;color:#92400E;background:#FEF3C7;padding:12px;border-radius:8px;margin:0 0 16px;">Cooldown ends at: ${escapeHtml(input.availableAtIso)}</p>
+    <p style="font-size:13px;color:#6b7280;margin:0;">If this was unintended, the device owner can cancel recovery in MindLock before the cooldown ends.</p>
   </div>
 </body>
 </html>`.trim(),

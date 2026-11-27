@@ -31,6 +31,18 @@ export class UnlockRequest {
   @Column({ name: 'duration_min' })
   durationMin: number;
 
+  @Column({ default: 'temp_app_access' })
+  action: string;
+
+  @Column({ type: 'varchar', nullable: true })
+  target: string | null;
+
+  @Column({ name: 'device_id', type: 'varchar', nullable: true })
+  deviceId: string | null;
+
+  @Column({ name: 'proposed_change', type: 'jsonb', nullable: true })
+  proposedChange: Record<string, unknown> | null;
+
   @Column({ default: 'pending' })
   status: string;
 

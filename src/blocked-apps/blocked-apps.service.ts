@@ -1,22 +1,53 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { AccessGrantsService } from '../common/access-grants.service';
 import { BlockedApp } from '../entities/blocked-app.entity';
+import { ProtectionSettings } from '../entities/protection-settings.entity';
 import { BulkUpdateAppsDto } from './dto';
 
 @Injectable()
 export class BlockedAppsService {
   constructor(
     @InjectRepository(BlockedApp) private readonly apps: Repository<BlockedApp>,
+    @InjectRepository(ProtectionSettings) private readonly settingsRepo: Repository<ProtectionSettings>,
+    private readonly grants: AccessGrantsService,
   ) {}
 
   async findAll(userId: string) {
     return this.apps.find({ where: { userId }, order: { appName: 'ASC' } });
   }
 
-  async bulkUpdate(userId: string, dto: BulkUpdateAppsDto) {
-    const existing = await this.apps.find({ where: { userId } });
+  async bulkUpdate(userId: string, dto: BulkUpdateAppsDto, deviceId?: string) {
+    const [existing, settings] = await Promise.all([
+      this.apps.find({ where: { userId } }),
+      this.settingsRepo.findOne({ where: { userId } }),
+    ]);
     const byPackage = new Map(existing.map((a) => [a.packageName, a]));
+
+    const unblockedPackages = dto.apps
+      .filter((item) => {
+        const found = byPackage.get(item.packageName);
+        return found?.isBlocked && item.isBlocked === false;
+      })
+      .map((item) => item.packageName);
+
+    if (settings?.protectionActive && unblockedPackages.length > 0) {
+      if (dto.grantId) {
+        const target = unblockedPackages.length === 1 ? unblockedPackages[0] : 'bulk_apps';
+        await this.grants.consumeGrant({
+          userId,
+          grantId: dto.grantId,
+          expectedActions: ['weaken_settings'],
+          expectedTarget: target,
+          deviceId: deviceId ?? null,
+        });
+      } else {
+        throw new ForbiddenException(
+          'Protection is active. Trusted-person OTP approval is required to unblock an app.',
+        );
+      }
+    }
 
     const toSave: BlockedApp[] = [];
     for (const item of dto.apps) {
@@ -43,11 +74,31 @@ export class BlockedAppsService {
     return this.findAll(userId);
   }
 
-  async toggle(userId: string, id: string) {
-    const app = await this.apps.findOne({ where: { id, userId } });
+  async toggle(userId: string, id: string, grantId?: string, deviceId?: string) {
+    const [app, settings] = await Promise.all([
+      this.apps.findOne({ where: { id, userId } }),
+      this.settingsRepo.findOne({ where: { userId } }),
+    ]);
     if (!app) {
       throw new NotFoundException('Blocked app not found');
     }
+
+    if (settings?.protectionActive && app.isBlocked) {
+      if (grantId) {
+        await this.grants.consumeGrant({
+          userId,
+          grantId,
+          expectedActions: ['weaken_settings'],
+          expectedTarget: app.packageName,
+          deviceId: deviceId ?? null,
+        });
+      } else {
+        throw new ForbiddenException(
+          'Protection is active. Trusted-person OTP approval is required to remove or unblock an app.',
+        );
+      }
+    }
+
     app.isBlocked = !app.isBlocked;
     return this.apps.save(app);
   }

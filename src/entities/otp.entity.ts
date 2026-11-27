@@ -30,4 +30,16 @@ export class Otp {
 
   @Column({ default: false })
   verified: boolean;
+
+  @Column({ type: 'varchar', default: 'unlock' })
+  purpose: string;
+
+  @Column({ type: 'varchar', default: 'pending' })
+  status: string;
+
+  @Column({ name: 'device_id', type: 'varchar', nullable: true })
+  deviceId: string | null;
+
+  @Column({ name: 'last_sent_at', type: 'timestamptz', nullable: true })
+  lastSentAt: Date | null;
 }

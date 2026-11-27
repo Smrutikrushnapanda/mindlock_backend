@@ -1,0 +1,5 @@
+HaGeZi's NSFW blocklist, by hagezi, distributed under GPL-3.0.
+This is an unmodified upstream domain list compressed with gzip.
+Exact upstream source: https://github.com/hagezi/dns-blocklists/blob/cbc24d4fd89dde8fc49a27222f8edc3732e898dc/wildcard/nsfw-onlydomains.txt
+Upstream project and build sources: https://github.com/hagezi/dns-blocklists/tree/cbc24d4fd89dde8fc49a27222f8edc3732e898dc
+License: GPL-3.0.txt. The original comments and notices are retained in the source.

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AuthUser, CurrentUser } from '../auth/current-user.decorator';
 import { BlockedAppsService } from './blocked-apps.service';
@@ -20,12 +20,22 @@ export class BlockedAppsController {
   }
 
   @Post('bulk-update')
-  bulkUpdate(@CurrentUser() user: AuthUser, @Body() dto: BulkUpdateAppsDto) {
-    return this.apps.bulkUpdate(user.id, dto);
+  bulkUpdate(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: BulkUpdateAppsDto,
+    @Headers('x-device-id') deviceId?: string,
+  ) {
+    return this.apps.bulkUpdate(user.id, dto, deviceId);
   }
 
   @Patch(':id/toggle')
-  toggle(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.apps.toggle(user.id, id);
+  toggle(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() body?: { grantId?: string },
+    @Query('grantId') queryGrantId?: string,
+    @Headers('x-device-id') deviceId?: string,
+  ) {
+    return this.apps.toggle(user.id, id, body?.grantId ?? queryGrantId, deviceId);
   }
 }

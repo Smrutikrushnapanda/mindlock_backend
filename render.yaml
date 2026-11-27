@@ -10,6 +10,8 @@ services:
     startCommand: npm run start:prod
     healthCheckPath: /health
     envVars:
+      - key: BLOCKLIST_SYNC_INTERVAL_HOURS
+        value: '24'
       - key: DATABASE_URL
         sync: false
       - key: JWT_ACCESS_SECRET
@@ -22,6 +24,8 @@ services:
         value: smtp.gmail.com
       - key: SMTP_PORT
         value: '587'
+      - key: SMTP_SECURE
+        value: 'false'
       - key: SMTP_USER
         sync: false
       - key: SMTP_PASS
@@ -29,7 +33,7 @@ services:
       - key: SMTP_FROM_NAME
         value: MindLock
       - key: SMTP_FROM
-        value: MindLock <noreply@mindlock.app>
+        sync: false
       - key: APP_URL
         value: https://mindlock-backend.onrender.com
       - key: CORS_ORIGINS

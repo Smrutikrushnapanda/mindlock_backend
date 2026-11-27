@@ -138,6 +138,8 @@ export class AuthService {
         email: user.email,
         biometricEnabled: user.biometricEnabled,
         hasPin: !!user.pinHash,
+        privacyConsentAcceptedAt: user.privacyConsentAcceptedAt,
+        privacyConsentVersion: user.privacyConsentVersion,
       },
     };
   }

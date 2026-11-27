@@ -6,9 +6,13 @@ import { Notification } from '../entities/notification.entity';
 export type NotificationType =
   | 'protection_activated'
   | 'protection_ending'
+  | 'protection_degraded'
   | 'unlock_approved'
   | 'unlock_denied'
-  | 'trusted_invite';
+  | 'trusted_invite'
+  | 'grant_revoked'
+  | 'recovery_initiated'
+  | 'recovery_completed';
 
 @Injectable()
 export class NotificationsService {

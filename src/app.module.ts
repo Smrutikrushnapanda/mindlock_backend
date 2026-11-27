@@ -5,6 +5,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from './auth/auth.module';
 import { BlockedAppsModule } from './blocked-apps/blocked-apps.module';
+import { CommonModule } from './common/common.module';
 import { DevicesModule } from './devices/devices.module';
 import { EmailModule } from './email/email.module';
 import { HealthController } from './health.controller';
@@ -39,6 +40,7 @@ import { UsersModule } from './users/users.module';
       }),
     }),
     AuthModule,
+    CommonModule,
     UsersModule,
     SchedulesModule,
     BlockedAppsModule,

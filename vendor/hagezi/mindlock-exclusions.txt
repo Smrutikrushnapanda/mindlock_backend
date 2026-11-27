@@ -1,0 +1,11 @@
+# Mixed-content domains deliberately excluded by the original MindLock filter.
+4chan.org
+imgur.com
+patreon.com
+wattpad.com
+ao3.org
+tumblr.com
+adultswim.com
+9anime.id
+kimcartoon.to
+mangago.me

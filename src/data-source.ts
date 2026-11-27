@@ -12,6 +12,7 @@ import { Notification } from './entities/notification.entity';
 import { Device } from './entities/device.entity';
 import { InviteOtp } from './entities/invite-otp.entity';
 import { BlockedDomain } from './entities/blocked-domain.entity';
+import { AuditEvent } from './entities/audit-event.entity';
 
 config();
 
@@ -32,6 +33,7 @@ export default new DataSource({
     Device,
     InviteOtp,
     BlockedDomain,
+    AuditEvent,
   ],
   migrations: [__dirname + '/migrations/*{.ts,.js}'],
   synchronize: process.env.DB_SYNCHRONIZATION === 'true',

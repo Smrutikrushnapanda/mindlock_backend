@@ -33,4 +33,8 @@ export class BulkUpdateAppsDto {
   @ValidateNested({ each: true })
   @Type(() => BlockedAppItem)
   apps: BlockedAppItem[];
+
+  @IsOptional()
+  @IsString()
+  grantId?: string;
 }

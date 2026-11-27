@@ -34,6 +34,12 @@ export class User {
   @Column({ name: 'pin_hash', type: 'varchar', nullable: true })
   pinHash: string | null;
 
+  @Column({ name: 'privacy_consent_accepted_at', type: 'timestamptz', nullable: true })
+  privacyConsentAcceptedAt: Date | null;
+
+  @Column({ name: 'privacy_consent_version', type: 'varchar', nullable: true })
+  privacyConsentVersion: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

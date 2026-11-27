@@ -3,15 +3,20 @@ import { IsEmail, IsIn, IsOptional, IsString, Matches, MinLength } from 'class-v
 export const RELATIONSHIPS = ['parent', 'partner', 'friend', 'mentor', 'other'] as const;
 
 export class InviteTrustedPersonDto {
+  @IsOptional()
   @IsString()
-  @MinLength(2)
-  name: string;
+  name?: string;
 
   @IsEmail()
   email: string;
 
+  @IsOptional()
   @IsIn(RELATIONSHIPS)
-  relationship: string;
+  relationship?: string;
+
+  @IsOptional()
+  @IsString()
+  deviceId?: string;
 }
 
 export class UpdateTrustedPersonDto {
@@ -33,20 +38,25 @@ export class VerifyTrustedPersonOtpDto {
   @IsString()
   @Matches(/^\d{6}$/, { message: 'code must be a 6-digit number' })
   code: string;
+
+  @IsOptional()
+  @IsString()
+  deviceId?: string;
+}
+
+export class ResendTrustedPersonOtpDto {
+  @IsOptional()
+  @IsString()
+  deviceId?: string;
+}
+
+export class RequestReplacementDto {
+  @IsOptional()
+  @IsString()
+  deviceId?: string;
 }
 
 export class CompleteReplacementDto extends InviteTrustedPersonDto {
   @IsString()
   replacementToken: string;
-}
-
-export class InviteTokenPayload {
-  @IsString()
-  userId: string;
-
-  @IsEmail()
-  email: string;
-
-  @IsString()
-  name: string;
 }
