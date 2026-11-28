@@ -13,6 +13,9 @@ import { Device } from './entities/device.entity';
 import { InviteOtp } from './entities/invite-otp.entity';
 import { BlockedDomain } from './entities/blocked-domain.entity';
 import { AuditEvent } from './entities/audit-event.entity';
+import { AccessGrant } from './entities/access-grant.entity';
+import { RecoveryRequest } from './entities/recovery-request.entity';
+import { FalsePositiveReport } from './entities/false-positive-report.entity';
 
 config();
 
@@ -34,6 +37,9 @@ export default new DataSource({
     InviteOtp,
     BlockedDomain,
     AuditEvent,
+    AccessGrant,
+    RecoveryRequest,
+    FalsePositiveReport,
   ],
   migrations: [__dirname + '/migrations/*{.ts,.js}'],
   synchronize: process.env.DB_SYNCHRONIZATION === 'true',

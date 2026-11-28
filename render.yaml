@@ -10,6 +10,8 @@ services:
     startCommand: npm run start:prod
     healthCheckPath: /health
     envVars:
+      - key: DB_SYNCHRONIZATION
+        value: 'false'
       - key: BLOCKLIST_SYNC_INTERVAL_HOURS
         value: '24'
       - key: DATABASE_URL
@@ -20,6 +22,12 @@ services:
         generateValue: true
       - key: JWT_INVITE_SECRET
         generateValue: true
+      - key: OTP_HMAC_SECRET
+        generateValue: true
+      - key: POLICY_SIGNING_PRIVATE_KEY
+        sync: false
+      - key: POLICY_SIGNING_PUBLIC_KEY
+        sync: false
       - key: SMTP_HOST
         value: smtp.gmail.com
       - key: SMTP_PORT
@@ -34,6 +42,8 @@ services:
         value: MindLock
       - key: SMTP_FROM
         sync: false
+      # For Render Free (outbound SMTP ports 25/465/587 blocked), set BREVO_API_KEY,
+      # RESEND_API_KEY, or EMAIL_WEBHOOK_URL in the Render dashboard for HTTPS delivery.
       - key: APP_URL
         value: https://mindlock-backend.onrender.com
       - key: CORS_ORIGINS

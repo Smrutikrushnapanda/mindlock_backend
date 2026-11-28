@@ -369,3 +369,99 @@ test('EmailService delivers nomination, unlock, remove-protection, VPN-stop, ale
     Logger.prototype.error = origError;
   }
 });
+
+test('EmailService supports HTTPS transports (Brevo, Resend, Webhook) and redacts secrets/recipients', async (t) => {
+  const logs: string[] = [];
+  const origLog = Logger.prototype.log;
+  const origError = Logger.prototype.error;
+  Logger.prototype.log = function (msg: unknown) {
+    logs.push(String(msg));
+  };
+  Logger.prototype.error = function (msg: unknown) {
+    logs.push(String(msg));
+  };
+
+  try {
+    const requests: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+    let nextResponse: { status: number; body: Record<string, unknown> } = {
+      status: 201,
+      body: { messageId: 'brevo-msg-1' },
+    };
+
+    t.mock.method(globalThis, 'fetch', async (url: string | URL, init?: RequestInit) => {
+      requests.push({
+        url: String(url),
+        headers: (init?.headers ?? {}) as Record<string, string>,
+        body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+      });
+      return new Response(JSON.stringify(nextResponse.body), {
+        status: nextResponse.status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const brevo = new EmailService(
+      makeConfig({
+        BREVO_API_KEY: 'xkeysib-secret-token',
+        SMTP_FROM_NAME: 'MindLock',
+        SMTP_FROM: 'sender@gmail.com',
+      }),
+    );
+    brevo.onModuleInit();
+    assert.equal((await brevo.verifyConnection()).ok, true);
+    const brevoRes = await brevo.sendOtpEmail({
+      to: 'tp-brevo@example.com',
+      code: '123456',
+      trustedPersonName: 'Sam',
+      isNomination: true,
+    });
+    assert.equal(brevoRes.delivered, true);
+    assert.equal(brevoRes.messageId, 'brevo-msg-1');
+    assert.equal(requests[0].url, 'https://api.brevo.com/v3/smtp/email');
+    assert.equal(requests[0].headers['api-key'], 'xkeysib-secret-token');
+
+    nextResponse = {
+      status: 401,
+      body: { message: 'Invalid key xkeysib-secret-token for tp-brevo@example.com' },
+    };
+    const brevoFail = await brevo.send({ to: 'tp-brevo@example.com', subject: 'T', html: '<p>x</p>' });
+    assert.equal(brevoFail.delivered, false);
+    assert.ok(!brevoFail.error?.includes('xkeysib-secret-token'));
+    assert.ok(!brevoFail.error?.includes('tp-brevo@example.com'));
+
+    nextResponse = { status: 200, body: { id: 'resend-msg-1' } };
+    const resend = new EmailService(
+      makeConfig({
+        RESEND_API_KEY: 're_secret_123',
+        RESEND_FROM_EMAIL: 'MindLock <noreply@example.com>',
+      }),
+    );
+    resend.onModuleInit();
+    const resendRes = await resend.send({ to: 'tp-resend@example.com', subject: 'Hi', html: '<p>Hi</p>' });
+    assert.equal(resendRes.delivered, true);
+    assert.equal(resendRes.messageId, 'resend-msg-1');
+    assert.equal(requests[2].url, 'https://api.resend.com/emails');
+
+    nextResponse = { status: 200, body: { id: 'hook-msg-1' } };
+    const hook = new EmailService(
+      makeConfig({
+        EMAIL_WEBHOOK_URL: 'https://hook.example.com/send',
+        EMAIL_WEBHOOK_SECRET: 'hook-secret-xyz',
+        SMTP_FROM: 'sender@gmail.com',
+      }),
+    );
+    hook.onModuleInit();
+    const hookRes = await hook.send({ to: 'tp-hook@example.com', subject: 'Hook', html: '<p>Hook</p>' });
+    assert.equal(hookRes.delivered, true);
+    assert.equal(requests[3].url, 'https://hook.example.com/send');
+    assert.equal(requests[3].headers['x-webhook-secret'], 'hook-secret-xyz');
+
+    const combinedLogs = logs.join('\n');
+    for (const secret of ['xkeysib-secret-token', 're_secret_123', 'hook-secret-xyz', '123456', 'tp-brevo@example.com', 'tp-resend@example.com', 'tp-hook@example.com']) {
+      assert.ok(!combinedLogs.includes(secret), `Secret or PII leaked in logs: ${secret}`);
+    }
+  } finally {
+    Logger.prototype.log = origLog;
+    Logger.prototype.error = origError;
+  }
+});

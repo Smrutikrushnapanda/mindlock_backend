@@ -4,7 +4,7 @@ import { AuthUser, CurrentUser } from '../auth/current-user.decorator';
 import { AcceptConsentDto, UpdateMeDto } from './dto';
 import { UsersService } from './users.service';
 
-@Controller('users')
+@Controller(['users', 'user'])
 @UseGuards(JwtAuthGuard)
 export class UsersController {
   constructor(private readonly users: UsersService) {}

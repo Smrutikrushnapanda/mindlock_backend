@@ -172,6 +172,21 @@ test('Phase 2 Trusted Person & OTP Security Integration Tests', async (t) => {
     assert.equal(actNoConsent.status, 400);
     assert.match(actNoConsent.data.message, /privacy disclosures/i);
 
+    const rejectedConsent = await apiCall('/user/consent', {
+      method: 'POST',
+      token: accessToken,
+      body: { accepted: false, version: '2026-11', appBlocking: true, pornBlocking: false },
+    });
+    assert.equal(rejectedConsent.status, 400);
+
+    const singularConsentRes = await apiCall('/user/consent', {
+      method: 'POST',
+      token: accessToken,
+      body: { accepted: true, version: '2026-11', appBlocking: true, pornBlocking: false },
+    });
+    assert.equal(singularConsentRes.status, 201);
+    assert.ok(singularConsentRes.data.privacyConsentAcceptedAt);
+
     const consentRes = await apiCall('/users/consent', {
       method: 'POST',
       token: accessToken,
@@ -230,6 +245,24 @@ test('Phase 2 Trusted Person & OTP Security Integration Tests', async (t) => {
     assert.equal(resendSoon.status, 400);
     assert.match(resendSoon.data.message, /Please wait \d+s/);
 
+    // Simulate cooldown elapsed while email still fails -> verify resend updates lastError & lastDeliveryError
+    await dataSource.query(
+      `UPDATE invite_otps SET last_sent_at = NOW() - INTERVAL '65 seconds' WHERE user_id = $1 AND purpose = 'invite'`,
+      [userId],
+    );
+
+    const resendStillFail = await apiCall('/trusted-person/resend-otp', {
+      method: 'POST',
+      token: accessToken,
+      deviceId: 'dev-a',
+      body: {},
+    });
+    assert.equal(resendStillFail.status, 201);
+    assert.equal(resendStillFail.data.emailDelivered, false);
+    assert.equal(resendStillFail.data.deliveryError, 'Simulated SMTP failure');
+    const failedOtpRow = await dataSource.getRepository(InviteOtp).findOneByOrFail({ userId, purpose: 'invite' });
+    assert.equal(failedOtpRow.lastError, 'Simulated SMTP failure');
+
     // Simulate cooldown elapsed by backdating last_sent_at
     await dataSource.query(
       `UPDATE invite_otps SET last_sent_at = NOW() - INTERVAL '65 seconds' WHERE user_id = $1 AND purpose = 'invite'`,
@@ -245,6 +278,7 @@ test('Phase 2 Trusted Person & OTP Security Integration Tests', async (t) => {
     });
     assert.equal(resendOk.status, 201);
     assert.equal(resendOk.data.emailDelivered, true);
+    assert.equal(resendOk.data.deliveryError, null);
     const secondCode = capturedEmails[capturedEmails.length - 1].code;
 
     // Old code must be invalid even if different

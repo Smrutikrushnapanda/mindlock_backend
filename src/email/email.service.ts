@@ -34,6 +34,14 @@ function normalizeSmtpPass(host: string, rawPass: string): string {
   return trimmed;
 }
 
+function parseSenderAddress(from: string): { name: string; email: string } {
+  const match = /^(.+?)\s*<([^>]+)>$/.exec(from.trim());
+  if (match) {
+    return { name: match[1].trim() || 'MindLock', email: match[2].trim() };
+  }
+  return { name: 'MindLock', email: from.trim() };
+}
+
 @Injectable()
 export class EmailService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(EmailService.name);
@@ -41,6 +49,10 @@ export class EmailService implements OnModuleInit, OnModuleDestroy {
   private fromAddress = 'MindLock <noreply@mindlock.local>';
   private smtpUser = '';
   private smtpPass = '';
+  private brevoApiKey = '';
+  private resendApiKey = '';
+  private webhookUrl = '';
+  private webhookSecret = '';
 
   constructor(private readonly config: ConfigService) {}
 
@@ -66,10 +78,18 @@ export class EmailService implements OnModuleInit, OnModuleDestroy {
     const pass = normalizeSmtpPass(host, rawPass);
 
     const fromName = (this.config.get<string>('SMTP_FROM_NAME') ?? 'MindLock').trim() || 'MindLock';
-    const rawFrom = (this.config.get<string>('SMTP_FROM') ?? '').trim();
+    const rawFrom = (
+      this.config.get<string>('SMTP_FROM') ??
+      this.config.get<string>('RESEND_FROM_EMAIL') ??
+      ''
+    ).trim();
 
     this.smtpUser = user;
     this.smtpPass = pass;
+    this.brevoApiKey = (this.config.get<string>('BREVO_API_KEY') ?? '').trim();
+    this.resendApiKey = (this.config.get<string>('RESEND_API_KEY') ?? '').trim();
+    this.webhookUrl = (this.config.get<string>('EMAIL_WEBHOOK_URL') ?? '').trim();
+    this.webhookSecret = (this.config.get<string>('EMAIL_WEBHOOK_SECRET') ?? '').trim();
 
     if (rawFrom) {
       this.fromAddress = rawFrom.includes('<') && rawFrom.includes('>')
@@ -79,9 +99,16 @@ export class EmailService implements OnModuleInit, OnModuleDestroy {
       this.fromAddress = `${fromName} <${user}>`;
     }
 
+    if (this.webhookUrl || this.brevoApiKey || this.resendApiKey) {
+      const provider = this.webhookUrl ? 'webhook' : this.brevoApiKey ? 'Brevo' : 'Resend';
+      this.logger.log(`[Email] HTTPS email transport ready (${provider})`);
+    }
+
     if (!user || !pass) {
       this.transporter = null;
-      this.logger.error('[Email] SMTP credentials are not configured — emails will fail');
+      if (!this.webhookUrl && !this.brevoApiKey && !this.resendApiKey) {
+        this.logger.error('[Email] Email transport is not configured — emails will fail');
+      }
       return;
     }
 
@@ -105,6 +132,9 @@ export class EmailService implements OnModuleInit, OnModuleDestroy {
   }
 
   async verifyConnection(): Promise<{ ok: boolean; error?: string }> {
+    if (this.webhookUrl || this.brevoApiKey || this.resendApiKey) {
+      return { ok: true };
+    }
     if (!this.transporter) {
       return { ok: false, error: 'SMTP is not configured' };
     }
@@ -112,21 +142,30 @@ export class EmailService implements OnModuleInit, OnModuleDestroy {
       await this.transporter.verify();
       return { ok: true };
     } catch (err) {
-      const error = this.sanitizeError(err);
+      const error = this.formatDeliveryError(err);
       this.logger.error(`[Email] SMTP verification failed: ${error}`);
       return { ok: false, error };
     }
   }
 
   async send(message: EmailMessage): Promise<EmailResult> {
-    if (!this.transporter) {
-      this.logger.error('[Email] Cannot send email — SMTP transporter is not configured');
-      return { delivered: false, error: 'Email service is not configured' };
-    }
-
     const to = message.to?.trim();
     if (!to) {
       return { delivered: false, error: 'Recipient email address is required' };
+    }
+
+    if (this.webhookUrl) {
+      return this.sendViaWebhook(to, message);
+    }
+    if (this.brevoApiKey) {
+      return this.sendViaBrevo(to, message);
+    }
+    if (this.resendApiKey) {
+      return this.sendViaResend(to, message);
+    }
+    if (!this.transporter) {
+      this.logger.error('[Email] Cannot send email — SMTP transporter is not configured');
+      return { delivered: false, error: 'Email service is not configured' };
     }
 
     try {
@@ -142,19 +181,125 @@ export class EmailService implements OnModuleInit, OnModuleDestroy {
       this.logger.log(`[Email] SMTP accepted email (id: ${info.messageId ?? 'unknown'})`);
       return { delivered: true, messageId: info.messageId };
     } catch (err) {
-      const error = this.sanitizeError(err);
+      const error = this.formatDeliveryError(err, to);
       this.logger.error(`[Email] SMTP delivery failed: ${error}`);
       return { delivered: false, error };
     }
   }
 
-  private sanitizeError(err: unknown): string {
-    let msg = err instanceof Error ? err.message : String(err);
-    if (this.smtpPass) {
-      msg = msg.split(this.smtpPass).join('[REDACTED]');
+  private async sendViaWebhook(to: string, message: EmailMessage): Promise<EmailResult> {
+    try {
+      this.logger.log(`[Email] Sending email via HTTPS webhook (${message.subject})`);
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (this.webhookSecret) headers['x-webhook-secret'] = this.webhookSecret;
+      const res = await fetch(this.webhookUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          from: this.fromAddress,
+          to,
+          subject: message.subject,
+          html: message.html,
+          text: message.text,
+        }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body = await res.json().catch(() => null) as { id?: string; messageId?: string; error?: string; message?: string } | null;
+      if (!res.ok || body?.error) {
+        const error = this.sanitizeError(body?.error ?? body?.message ?? `Webhook HTTP ${res.status}`, to);
+        this.logger.error(`[Email] Webhook delivery failed: ${error}`);
+        return { delivered: false, error };
+      }
+      return { delivered: true, messageId: body?.messageId ?? body?.id };
+    } catch (err) {
+      const error = this.sanitizeError(err, to);
+      this.logger.error(`[Email] Webhook delivery failed: ${error}`);
+      return { delivered: false, error };
     }
-    if (this.smtpUser) {
-      msg = msg.split(this.smtpUser).join('[SMTP_USER]');
+  }
+
+  private async sendViaBrevo(to: string, message: EmailMessage): Promise<EmailResult> {
+    try {
+      this.logger.log(`[Email] Sending email via Brevo HTTPS (${message.subject})`);
+      const sender = parseSenderAddress(this.fromAddress);
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'api-key': this.brevoApiKey,
+        },
+        body: JSON.stringify({
+          sender,
+          to: [{ email: to }],
+          subject: message.subject,
+          htmlContent: message.html,
+          ...(message.text ? { textContent: message.text } : {}),
+        }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body = await res.json().catch(() => null) as { messageId?: string; message?: string } | null;
+      if (!res.ok) {
+        const error = this.sanitizeError(body?.message ?? `Brevo HTTP ${res.status}`, to);
+        this.logger.error(`[Email] Brevo delivery failed: ${error}`);
+        return { delivered: false, error };
+      }
+      return { delivered: true, messageId: body?.messageId };
+    } catch (err) {
+      const error = this.sanitizeError(err, to);
+      this.logger.error(`[Email] Brevo delivery failed: ${error}`);
+      return { delivered: false, error };
+    }
+  }
+
+  private async sendViaResend(to: string, message: EmailMessage): Promise<EmailResult> {
+    try {
+      this.logger.log(`[Email] Sending email via Resend HTTPS (${message.subject})`);
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.resendApiKey}`,
+        },
+        body: JSON.stringify({
+          from: this.fromAddress,
+          to: [to],
+          subject: message.subject,
+          html: message.html,
+          ...(message.text ? { text: message.text } : {}),
+        }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body = await res.json().catch(() => null) as { id?: string; message?: string } | null;
+      if (!res.ok) {
+        const error = this.sanitizeError(body?.message ?? `Resend HTTP ${res.status}`, to);
+        this.logger.error(`[Email] Resend delivery failed: ${error}`);
+        return { delivered: false, error };
+      }
+      return { delivered: true, messageId: body?.id };
+    } catch (err) {
+      const error = this.sanitizeError(err, to);
+      this.logger.error(`[Email] Resend delivery failed: ${error}`);
+      return { delivered: false, error };
+    }
+  }
+
+  private formatDeliveryError(err: unknown, recipient?: string): string {
+    const sanitized = this.sanitizeError(err, recipient);
+    if (/ETIMEDOUT|timed out/i.test(sanitized)) {
+      return `${sanitized} — outbound SMTP ports 465/587 may be blocked on free cloud hosts; configure BREVO_API_KEY, RESEND_API_KEY, or EMAIL_WEBHOOK_URL for HTTPS delivery`;
+    }
+    return sanitized;
+  }
+
+  private sanitizeError(err: unknown, recipient?: string): string {
+    let msg = err instanceof Error ? err.message : String(err);
+    for (const secret of [this.smtpPass, this.smtpUser, this.brevoApiKey, this.resendApiKey, this.webhookSecret, this.webhookUrl]) {
+      if (secret) {
+        msg = msg.split(secret).join('[REDACTED]');
+      }
+    }
+    if (recipient) {
+      msg = msg.split(recipient).join('[RECIPIENT]');
     }
     return msg;
   }

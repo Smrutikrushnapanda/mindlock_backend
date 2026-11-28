@@ -79,7 +79,12 @@ export class TrustedPersonService {
     }
 
     const existingOtp = await this.inviteOtps.findOne({ where: { userId, purpose: 'invite' } });
-    if (existingOtp && existingOtp.email === normalizedEmail && existingOtp.lastSentAt) {
+    if (
+      existingOtp &&
+      existingOtp.email === normalizedEmail &&
+      existingOtp.status === 'pending' &&
+      existingOtp.lastSentAt
+    ) {
       this.assertResendCooldown(existingOtp.lastSentAt);
     }
 
@@ -226,6 +231,10 @@ export class TrustedPersonService {
     person.lastSentAt = now;
     person.lastDeliveryStatus = emailResult.delivered ? 'delivered' : 'failed';
     person.lastDeliveryError = emailResult.delivered ? null : emailResult.error ?? 'Delivery failed';
+    if (!emailResult.delivered) {
+      otp.lastError = person.lastDeliveryError;
+      await this.inviteOtps.save(otp);
+    }
     await this.persons.save(person);
 
     await this.audit.log({
