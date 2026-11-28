@@ -8,6 +8,7 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { User } from './user.entity';
+import { UnlockRequest } from './unlock-request.entity';
 
 export type UnlockAction =
   | 'temp_app_access'
@@ -34,9 +35,16 @@ export class AccessGrant {
   @JoinColumn({ name: 'user_id' })
   user: User;
 
-  @Index()
-  @Column({ name: 'unlock_request_id' })
+  @Index('IDX_access_grants_unlock_request_id')
+  @Column({ name: 'unlock_request_id', type: 'uuid' })
   unlockRequestId: string;
+
+  @ManyToOne(() => UnlockRequest, { nullable: false, onDelete: 'CASCADE' })
+  @JoinColumn({
+    name: 'unlock_request_id',
+    foreignKeyConstraintName: 'access_grants_unlock_request_id_fkey',
+  })
+  unlockRequest: UnlockRequest;
 
   @Column({ name: 'device_id', type: 'varchar', nullable: true })
   deviceId: string | null;

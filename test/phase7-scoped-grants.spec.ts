@@ -9,6 +9,7 @@ import { AppModule } from '../src/app.module';
 import { OtpSecurityService } from '../src/common/otp-security.service';
 import { PolicySigningService } from '../src/common/policy-signing.service';
 import { EmailService } from '../src/email/email.service';
+import { AccessGrant } from '../src/entities/access-grant.entity';
 
 const capturedOtps: string[] = [];
 const mockEmailService = {
@@ -80,6 +81,18 @@ test('Phase 7 Scoped Grants, Replay/Scope Guards & Recovery Tests', async (t) =>
     });
     return { status: res.status, data: await res.json().catch(() => null) };
   }
+
+  await t.test('Maps the unlock request UUID and cascading foreign key from the migration', () => {
+    const metadata = dataSource.getMetadata(AccessGrant);
+    const column = metadata.findColumnWithPropertyName('unlockRequestId');
+    assert.ok(column);
+    assert.equal(dataSource.driver.normalizeType(column), 'uuid');
+    assert.equal(column.isNullable, false);
+    const foreignKey = metadata.foreignKeys.find((key) => key.columns.includes(column));
+    assert.equal(foreignKey?.referencedEntityMetadata.tableName, 'unlock_requests');
+    assert.equal(foreignKey?.onDelete, 'CASCADE');
+    assert.equal(foreignKey?.name, 'access_grants_unlock_request_id_fkey');
+  });
 
   await t.test(
     'Enforces scoped AccessGrants (wrong target/action/device/replay), concurrent OTP protection & owner recovery',

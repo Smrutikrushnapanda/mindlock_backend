@@ -42,5 +42,5 @@ export default new DataSource({
     FalsePositiveReport,
   ],
   migrations: [__dirname + '/migrations/*{.ts,.js}'],
-  synchronize: process.env.DB_SYNCHRONIZATION === 'true',
+  synchronize: false,
 });

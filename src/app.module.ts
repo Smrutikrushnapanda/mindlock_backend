@@ -36,7 +36,10 @@ import { UsersModule } from './users/users.module';
         ssl: { rejectUnauthorized: false },
         extra: { options: '-c timezone=UTC' },
         entities: [__dirname + '/**/*.entity{.ts,.js}'],
-        synchronize: config.get<string>('DB_SYNCHRONIZATION') === 'true',
+        synchronize:
+          config.get<string>('DB_SYNCHRONIZATION') === 'true' &&
+          config.get<string>('NODE_ENV') !== 'production' &&
+          config.get<string>('RENDER') !== 'true',
       }),
     }),
     AuthModule,
